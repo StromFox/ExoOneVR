@@ -1,0 +1,38 @@
+
+name: StromFox Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Draft release version (e.g. v0.0.1-bot-test)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  create-draft:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate StromFox Bot token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.STROMFOX_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STROMFOX_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "$RELEASE_VERSION" \
+            --target "${{ github.sha }}" \
+            --title "Exo One VR $RELEASE_VERSION" \
+            --notes "StromFox Bot release workflow test." \
+            --draft
