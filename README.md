@@ -4,8 +4,6 @@
 
 A seated, gamepad-first OpenXR mod for the Steam edition of **Exo One**. Fly the original craft in native stereo with independent head tracking, a third-person chase camera, and the game's original controls and soundtrack.
 
-<a href="https://ko-fi.com/stromfox"><img src="assets/KoFiSupport.png" width="196" alt="Support me on Ko-fi"></a>
-
 ## Install and play
 
 You need **a legitimate Steam copy of Exo One**, Windows 10 or 11 x64, an OpenXR runtime and headset, and a gamepad. This release supports Steam build **`16676923`**. Setup checks Steam's build ID and validates the game executable, Unity player, and gameplay assembly before adding VR files. Setup stops on other builds or modified copies of those files.
