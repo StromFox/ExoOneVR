@@ -14,12 +14,13 @@ internal sealed class LauncherWindow : Form
 {
     private const string SupportUrl = "https://ko-fi.com/stromfox";
     private const string SupportText = "Support me";
-    private static readonly Color Base = Color.FromArgb(11, 17, 27);
-    private static readonly Color Ink = Color.FromArgb(243, 248, 253);
-    private static readonly Color Body = Color.FromArgb(209, 222, 234);
-    private static readonly Color Accent = Color.FromArgb(147, 218, 242);
+    internal static readonly Color Base = Color.FromArgb(11, 17, 27);
+    internal static readonly Color Ink = Color.FromArgb(243, 248, 253);
+    internal static readonly Color Body = Color.FromArgb(209, 222, 234);
+    internal static readonly Color Accent = Color.FromArgb(147, 218, 242);
     private readonly Setup setup;
     private readonly bool createShortcuts;
+    private readonly bool applyingUpdate;
     private readonly Bitmap planet;
     private readonly Icon appIcon;
     private readonly Button primary;
@@ -33,6 +34,7 @@ internal sealed class LauncherWindow : Form
     private readonly InstallMeter meter;
     private readonly LinkLabel files;
     private readonly LinkLabel log;
+    private readonly LinkLabel updates;
     private readonly Button sound;
     private readonly Button uninstall;
     private readonly Button support;
@@ -42,17 +44,20 @@ internal sealed class LauncherWindow : Form
     private string source;
     private bool busy;
     private bool setupFailed;
+    private bool checkingUpdates;
+    private ReleaseUpdate availableUpdate;
     private bool musicMuted;
     private bool closeAfterMusic;
     private CancellationTokenSource musicLoading;
     private SoundPlayer musicPlayer;
     private MemoryStream musicWave;
 
-    public LauncherWindow(Setup setup, string source, bool createShortcuts)
+    public LauncherWindow(Setup setup, string source, bool createShortcuts, bool applyingUpdate)
     {
         this.setup = setup;
         this.source = source;
         this.createShortcuts = createShortcuts;
+        this.applyingUpdate = applyingUpdate;
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("IntroBackdrop.png"))
         using (var bitmap = new Bitmap(resource))
             planet = new Bitmap(bitmap);
@@ -90,6 +95,8 @@ internal sealed class LauncherWindow : Form
         browse = AddButton("Browse for Exo One", 204, 358, 177, false);
         files = AddLink("Open VR files", 35, 421);
         log = AddLink("Setup log", 228, 421);
+        updates = AddLink("Check for updates", 350, 421);
+        updates.DisabledLinkColor = Body;
         uninstall = AddButton("Uninstall", 204, 358, 155, false);
         support = AddButton("", 595, 411, 138, false);
         support.Height = 40;
@@ -121,15 +128,23 @@ internal sealed class LauncherWindow : Form
         browse.Click += async (sender, args) => await BrowseAsync();
         files.LinkClicked += (sender, args) => OpenPath(setup.VrFolder);
         log.LinkClicked += (sender, args) => OpenPath(setup.Log);
+        updates.LinkClicked += async (sender, args) => await CheckForUpdateAsync(true);
         uninstall.Click += (sender, args) => Uninstall();
         support.Click += OpenSupport;
         AcceptButton = primary;
         Shown += async (sender, args) =>
         {
+            if (applyingUpdate && setup.Current)
+            {
+                FinishUpdate();
+                return;
+            }
             if (source != null && !setup.Current && !setup.UninstallPending)
                 await InstallAsync();
             else
                 StartIntroMusic();
+            if (!applyingUpdate && setup.Current)
+                await CheckForUpdateAsync(false);
         };
         ResumeLayout(false);
         RefreshState();
@@ -417,6 +432,10 @@ internal sealed class LauncherWindow : Form
         files.Visible = current;
         log.Left = current ? files.Right + gap : files.Left;
         log.Visible = showLog;
+        updates.Left = (showLog ? log.Right : files.Right) + gap;
+        updates.Visible = current && !busy && !applyingUpdate;
+        updates.Enabled = !checkingUpdates;
+        updates.Text = checkingUpdates ? "Checking for updates…" : availableUpdate != null ? "Update now" : "Check for updates";
         support.Top = log.Top + (log.Height - support.Height) / 2;
     }
 
@@ -463,6 +482,11 @@ internal sealed class LauncherWindow : Form
             var progress = new Progress<InstallProgress>(UpdateProgress);
             await Task.Run(() => setup.Install(source, createShortcuts, progress));
             busy = false;
+            if (applyingUpdate)
+            {
+                FinishUpdate();
+                return;
+            }
             RefreshState();
             StartIntroMusic();
         }
@@ -474,6 +498,97 @@ internal sealed class LauncherWindow : Form
             heading.Text = "Setup needs attention";
             details.Text = error.Message;
         }
+    }
+
+    private void FinishUpdate()
+    {
+        try
+        {
+            setup.OpenUpdatedLauncher(createShortcuts);
+            Close();
+        }
+        catch (Exception error)
+        {
+            RefreshState();
+            heading.Text = "Update installed";
+            details.Text = error.Message;
+        }
+    }
+
+    private async Task CheckForUpdateAsync(bool manual)
+    {
+        if (busy || checkingUpdates || applyingUpdate || !setup.Current)
+            return;
+        if (availableUpdate == null)
+        {
+            checkingUpdates = true;
+            LayoutLinks(true);
+            try { availableUpdate = await Task.Run(() => ReleaseUpdate.Check(Setup.Version)); }
+            catch (Exception error)
+            {
+                Trace.WriteLine(error);
+                if (manual && !IsDisposed && !busy)
+                    details.Text = "The update check is unavailable. Try again later.";
+                return;
+            }
+            finally
+            {
+                checkingUpdates = false;
+                if (!IsDisposed) LayoutLinks(setup.Current);
+            }
+        }
+        if (IsDisposed || Disposing || closeAfterMusic || busy || !setup.Current) return;
+        if (availableUpdate == null)
+        {
+            if (manual) details.Text = "You’re using the latest available launcher.";
+            return;
+        }
+        using (var dialog = new UpdateWindow(availableUpdate, appIcon))
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        await DownloadUpdateAsync();
+    }
+
+    private async Task DownloadUpdateAsync()
+    {
+        var staged = Path.Combine(setup.VrFolder, "Update-" + Guid.NewGuid().ToString("N") + ".exe");
+        var release = availableUpdate;
+        bool started = false;
+        string failure = null;
+        try
+        {
+            busy = true;
+            meter.Value = 0;
+            RefreshState();
+            heading.Text = "Downloading update";
+            details.Text = "Preparing Exo One VR " + release.Version + ".";
+            UpdateProgress(new InstallProgress(0, "Connecting to GitHub"));
+            var progress = new Progress<InstallProgress>(UpdateProgress);
+            await Task.Run(() =>
+            {
+                Setup.RejectLinks(staged);
+                release.Download(staged, progress);
+            });
+            setup.StartUpdate(staged, createShortcuts);
+            started = true;
+        }
+        catch (Exception error)
+        {
+            Trace.WriteLine(error);
+            failure = error is System.Net.WebException ? "GitHub could not be reached. Try the update again later." : error.Message;
+        }
+        finally
+        {
+            busy = false;
+            if (!started)
+            {
+                try { Setup.RejectLinks(staged); File.Delete(staged); }
+                catch (Exception error) { Trace.WriteLine(error); }
+                RefreshState();
+                heading.Text = "Update needs attention";
+                details.Text = failure;
+            }
+        }
+        if (started) Close();
     }
 
     private async Task BrowseAsync()

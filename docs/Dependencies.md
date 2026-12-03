@@ -13,4 +13,6 @@ BepInEx and its included Doorstop loader have their own licenses. The Unity Open
 
 The public source ZIP contains project code, build and setup scripts, documentation, and artwork. The launcher embeds the compiled mod, setup scripts, project license, and launcher artwork and icon. Build-time references to the locally installed game and dependency libraries stay external.
 
+`assets/MenuPlanet.mp4` is a silent 3840×2160 H.264 encode of *Black Marble 2016 (Rotating Globe)*, credited to NASA's Goddard Space Flight Center. The source ZIP includes the encode, and the plugin embeds it for offline playback. NASA's media usage guidelines apply to the footage. [Original video and credits](https://svs.gsfc.nasa.gov/30878/) · [NASA media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/)
+
 The README uses Ko-fi's official blue support badge. The launcher pairs a cyan cup icon with its Support me button. Both link to StromFox's creator page. [Ko-fi creator kit](https://more.ko-fi.com/brand-assets) · [Ko-fi logo permission](https://help.ko-fi.com/hc/en-us/articles/360007169493-Can-I-use-the-Ko-fi-logo-to-promote-my-page)

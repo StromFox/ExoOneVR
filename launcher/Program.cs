@@ -15,8 +15,6 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Exo One VR Launcher")]
 [assembly: AssemblyCompany("StromFox")]
 [assembly: AssemblyProduct("Exo One VR")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0.0")]
 
 internal static class Program
 {
@@ -28,6 +26,25 @@ internal static class Program
         try
         {
             var source = Option(args, "--game");
+            var update = Option(args, "--apply-update");
+            var cleanup = Option(args, "--cleanup-update");
+            if (update != null)
+            {
+                if (!setup.IsUpdateFile(Assembly.GetExecutingAssembly().Location) || !setup.Installed || setup.UninstallPending)
+                    throw new InvalidOperationException("The existing Exo One VR installation could not be found.");
+                WaitForLauncher(update);
+                source = setup.InstalledGameFolder;
+            }
+            if (cleanup != null && setup.IsUpdateFile(cleanup))
+            {
+                try
+                {
+                    WaitForLauncher(Option(args, "--cleanup-process"));
+                    Setup.RejectLinks(cleanup);
+                    File.Delete(cleanup);
+                }
+                catch (Exception error) { Trace.WriteLine(error); }
+            }
             if (args.Contains("--install"))
             {
                 setup.Install(source ?? Setup.FindSteamGame(), !args.Contains("--no-shortcuts"));
@@ -41,7 +58,7 @@ internal static class Program
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new LauncherWindow(setup, source ?? Setup.FindSteamGame(), !args.Contains("--no-shortcuts")));
+            Application.Run(new LauncherWindow(setup, source ?? Setup.FindSteamGame(), !args.Contains("--no-shortcuts"), update != null));
             return 0;
         }
         catch (Exception error)
@@ -52,6 +69,19 @@ internal static class Program
             MessageBox.Show(error.Message, "Exo One VR", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    private static void WaitForLauncher(string value)
+    {
+        int id;
+        if (!int.TryParse(value, out id) || id <= 0)
+            throw new ArgumentException("The previous launcher process could not be identified.");
+        Process previous;
+        try { previous = Process.GetProcessById(id); }
+        catch (ArgumentException) { return; }
+        using (previous)
+            if (!previous.WaitForExit(30000))
+                throw new InvalidOperationException("Close the other Exo One VR launcher window and try the update again.");
     }
 
     private static string Option(string[] args, string key)
@@ -76,6 +106,7 @@ internal sealed class Setup
     public bool UninstallPending { get { return File.Exists(PendingRecord); } }
     public bool CanUninstall { get { return Installed || UninstallPending; } }
     public string VrFolder { get { return root; } }
+    public string LauncherPath { get { return Path.Combine(root, "Exo One VR Launcher.exe"); } }
     internal string InstalledGameFolder { get { return ReadRecord(Record).Source; } }
     public bool Current
     {
@@ -114,6 +145,12 @@ internal sealed class Setup
             throw new InvalidOperationException("Choose an install folder separate from the original Steam game.");
         if (IsGameRunning(gameDirectory)) throw new InvalidOperationException("Close Exo One before installing VR.");
         if (UninstallPending) throw new InvalidOperationException("Finish uninstalling Exo One VR before installing again.");
+        var versionPath = Path.Combine(root, "version.txt");
+        RejectLinks(versionPath);
+        System.Version installedVersion;
+        if (Installed && File.Exists(versionPath) && System.Version.TryParse(File.ReadAllText(versionPath).Trim(), out installedVersion) &&
+            installedVersion > System.Version.Parse(Version))
+            throw new InvalidOperationException("Open the newer installed launcher from the Exo One VR shortcut.");
 
         string directory = Path.Combine(root, "Setup-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -121,20 +158,31 @@ internal sealed class Setup
         {
             var script = Path.Combine(directory, "Install-InPlace.ps1");
             var plugin = Path.Combine(directory, "ExoOneVR.dll");
+            var launcher = LauncherPath;
+            var current = Assembly.GetExecutingAssembly().Location;
+            string replacement = null;
             RejectLinks(Log);
-            RejectLinks(Path.Combine(root, "version.txt"));
+            if (!string.Equals(current, launcher, StringComparison.OrdinalIgnoreCase))
+            {
+                RejectLinks(launcher);
+                if (File.Exists(launcher))
+                {
+                    try { using (File.Open(launcher, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+                    catch (IOException error) { throw new IOException("Close the other Exo One VR launcher window and retry setup.", error); }
+                }
+                replacement = Path.Combine(directory, "Launcher.exe");
+                File.Copy(current, replacement);
+            }
             Extract("Install-InPlace.ps1", script);
             Extract("VrPayload.ps1", Path.Combine(directory, "VrPayload.ps1"));
             Extract("ExoOneVR.dll", plugin);
             RunStaging(script, gameDirectory, directory, plugin, progress);
 
             Report(progress, new InstallProgress(95, "Installing the launcher and shortcuts"));
-            var launcher = Path.Combine(root, "Exo One VR Launcher.exe");
-            string current = Assembly.GetExecutingAssembly().Location;
-            if (!string.Equals(current, launcher, StringComparison.OrdinalIgnoreCase))
+            if (replacement != null)
             {
                 RejectLinks(launcher);
-                File.Copy(current, launcher, true);
+                File.Copy(replacement, launcher, true);
             }
             if (shortcuts)
             {
@@ -144,7 +192,7 @@ internal sealed class Setup
             var license = Path.Combine(root, "LICENSE.txt");
             RejectLinks(license);
             Extract("LICENSE", license);
-            File.WriteAllText(Path.Combine(root, "version.txt"), Version);
+            File.WriteAllText(versionPath, Version);
             Report(progress, new InstallProgress(100, "Installation complete"));
         }
         catch (Exception error)
@@ -159,6 +207,36 @@ internal sealed class Setup
             RejectLinks(directory);
             Directory.Delete(directory, true);
         }
+    }
+
+    public bool IsUpdateFile(string path)
+    {
+        return string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), root.TrimEnd(Path.DirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(Path.GetFileName(path), @"\AUpdate-[a-f0-9]{32}\.exe\z");
+    }
+
+    public void StartUpdate(string path, bool shortcuts)
+    {
+        if (!Installed || UninstallPending)
+            throw new InvalidOperationException("Install Exo One VR before applying an update.");
+        if (IsGameRunning(InstalledGameFolder))
+            throw new InvalidOperationException("Close Exo One before installing the update.");
+        StartLauncher(path, "--apply-update " + Process.GetCurrentProcess().Id, shortcuts);
+    }
+
+    public void OpenUpdatedLauncher(bool shortcuts)
+    {
+        var current = Assembly.GetExecutingAssembly().Location;
+        StartLauncher(LauncherPath, "--cleanup-process " + Process.GetCurrentProcess().Id +
+            " --cleanup-update " + Quote(current), shortcuts);
+    }
+
+    private void StartLauncher(string path, string options, bool shortcuts)
+    {
+        RejectLinks(path);
+        var arguments = options + " --install-root " + Quote(root) + (shortcuts ? "" : " --no-shortcuts");
+        using (var process = Process.Start(new ProcessStartInfo(path, arguments) { UseShellExecute = false, WorkingDirectory = root }))
+            if (process == null) throw new IOException("Windows could not open the updated launcher.");
     }
 
     private void RunStaging(string script, string source, string directory, string plugin, IProgress<InstallProgress> progress)

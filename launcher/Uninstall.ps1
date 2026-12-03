@@ -59,10 +59,15 @@ try {
         'BepInEx\ErrorLog.log'
         'BepInEx\cache\chainloader_typeloader.dat'
         'BepInEx\cache\harmony_interop_cache.dat'
+        'BepInEx\cache\ExoOneVR-MenuPlanet.mp4'
         'BepInEx\plugins\ExoOneVR\ExoOneVR.dll'
         'Dependencies\BepInEx_win_x64_5.4.23.2.zip'
         'Dependencies\com.unity.xr.openxr-1.2.8.tgz'
         'Dependencies\vgmstream-r2168-win64.zip'
+        Get-ChildItem -LiteralPath $root -Filter 'Update-*.exe' -File | Where-Object {
+            $_.Name -cmatch '^Update-[a-f0-9]{32}\.exe$' -and
+            [Diagnostics.FileVersionInfo]::GetVersionInfo((Get-SafePath $root $_.Name)).ProductName -eq 'Exo One VR'
+        } | ForEach-Object Name
         $state.Core | ForEach-Object { 'BepInEx\core\' + $_ }
     ) | ForEach-Object { Get-SafePath $root $_ }
     $localFolders = @('BepInEx\plugins\ExoOneVR', 'BepInEx\plugins', 'BepInEx\patchers', 'BepInEx\core',

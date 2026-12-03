@@ -8,17 +8,19 @@ using UnityEngine.SceneManagement;
 namespace ExoOneVR
 {
     // Unity 2021.1 repeatedly allocates dynamic particle geometry on this AMD D3D11
-    // driver. Sagan4 can exhaust process commit even in the stock flatscreen renderer.
+    // driver. It can exhaust process commit even in the stock flatscreen renderer.
     [DefaultExecutionOrder(30000)]
     internal sealed class ParticleCompatibility : MonoBehaviour
     {
         internal const string AffectedDriverVersion = "32.0.32029.2010";
         private ParticleSystem[] systems = new ParticleSystem[0];
+        private JupiterParticleMeshes jupiterMeshes;
         private float scanAfter;
         private Scene scannedScene;
         private Scene scannedWormhole;
         public bool ForSagan { private get; set; }
         public bool ForTransitions { private get; set; }
+        public bool ForLevels { private get; set; }
 
         internal static bool IsAffectedDriver()
         {
@@ -46,7 +48,18 @@ namespace ExoOneVR
             bool stopSaganParticles = ForSagan && scene.name == "Sagan4";
             bool stopIceWorldParticles = ForTransitions && scene.name == "IceWorldMM";
             bool stopWormholeParticles = ForTransitions && wormhole.isLoaded;
-            if (!stopSaganParticles && !stopIceWorldParticles && !stopWormholeParticles)
+            bool hideLevelParticles = ForLevels && IsLevelWithParticleGrowth(scene.name);
+            bool instanceJupiterParticles = ForLevels && scene.name == "Jupiter" && SystemInfo.supportsInstancing;
+            if (instanceJupiterParticles && (jupiterMeshes == null || scene != scannedScene))
+            {
+                ReleaseJupiterMeshes();
+                jupiterMeshes = new JupiterParticleMeshes();
+                scanAfter = 0f;
+            }
+            else if (!instanceJupiterParticles && jupiterMeshes != null)
+                ReleaseJupiterMeshes();
+
+            if (!stopSaganParticles && !stopIceWorldParticles && !stopWormholeParticles && !hideLevelParticles && !instanceJupiterParticles)
             {
                 if (systems.Length != 0)
                     systems = new ParticleSystem[0];
@@ -61,6 +74,18 @@ namespace ExoOneVR
                 scannedWormhole = wormhole;
                 systems = FindObjectsOfType<ParticleSystem>();
                 scanAfter = now + 0.25f;
+                if (instanceJupiterParticles)
+                    jupiterMeshes.Apply(systems, scene);
+                if (hideLevelParticles)
+                {
+                    // Keep timers and gameplay callbacks active while avoiding the affected draws.
+                    foreach (var system in systems)
+                    {
+                        if (!system || system.gameObject.scene != scene) continue;
+                        var renderer = system.GetComponent<ParticleSystemRenderer>();
+                        if (renderer && renderer.enabled) renderer.enabled = false;
+                    }
+                }
             }
 
             var sequence = stopWormholeParticles ? SimpleWormHole.instance : null;
@@ -81,6 +106,34 @@ namespace ExoOneVR
                     var trails = system.trails;
                     if (trails.enabled) trails.enabled = false;
                 }
+            }
+        }
+
+        private void OnDestroy() { ReleaseJupiterMeshes(); }
+
+        private void ReleaseJupiterMeshes()
+        {
+            if (jupiterMeshes == null) return;
+            jupiterMeshes.Dispose();
+            jupiterMeshes = null;
+        }
+
+        private static bool IsLevelWithParticleGrowth(string scene)
+        {
+            switch (scene)
+            {
+                case "PlanetOcean":
+                case "RedOcean":
+                case "PlanetJungle":
+                case "GasGiant":
+                case "MonolithPlanet":
+                case "Comet":
+                case "TidalLocked":
+                case "IslandWorld":
+                case "CoastalPlanet":
+                    return true;
+                default:
+                    return false;
             }
         }
 

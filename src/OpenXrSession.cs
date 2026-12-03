@@ -9,7 +9,7 @@ using UnityEngine.XR;
 namespace ExoOneVR
 {
     // Unity OpenXR 1.2.8 provider ABI. Unity owns the D3D device, render passes,
-    // swapchains and frame submission. The game continues to own gamepad input.
+    // swapchains and frame submission.
     internal sealed class OpenXrSession : IDisposable
     {
         private readonly ManualLogSource log;
@@ -32,6 +32,7 @@ namespace ExoOneVR
         public XRDisplaySubsystem Display { get; private set; }
         public bool Running { get { return Display != null && Display.running; } }
         public bool Terminal { get { return terminal; } }
+        public bool ControllersReady { get; private set; }
         public SessionEvent Status { get { return status; } }
 
         public OpenXrSession(ManualLogSource log)
@@ -40,7 +41,7 @@ namespace ExoOneVR
             callback = OnNativeEvent;
         }
 
-        public void Start()
+        public void Start(bool enableControllers)
         {
             var displays = new List<XRDisplaySubsystemDescriptor>();
             var inputs = new List<XRInputSubsystemDescriptor>();
@@ -66,11 +67,24 @@ namespace ExoOneVR
             SetCallbacks(callback);
             SetRenderMode(0); // Multipass for the game's built-in render pipeline and legacy shaders.
             SetDepthMode(0);
+            bool controllerMapsSent = false;
+            if (enableControllers)
+            {
+                try { controllerMapsSent = OpenXrControllerProfiles.Send(); }
+                catch (EntryPointNotFoundException error) { log.LogWarning("OpenXR motion controller actions are unavailable. " + error.Message); }
+            }
 
             Display = displayDescriptor.Create();
             input = inputDescriptor.Create();
             if (Display == null || input == null || !CreateSession())
                 throw new InvalidOperationException("Could not create an OpenXR graphics session. Check the Unity log for the OpenXR result.");
+            if (controllerMapsSent)
+            {
+                try { ControllersReady = OpenXrControllerProfiles.Attach(); }
+                catch (EntryPointNotFoundException error) { log.LogWarning("OpenXR motion controller actions are unavailable. " + error.Message); }
+            }
+            if (enableControllers)
+                log.LogInfo(ControllersReady ? "OpenXR motion controller actions attached." : "The runtime did not accept motion controller actions.");
             Application.onBeforeRender += Pump;
             log.LogInfo("OpenXR graphics session created. Waiting for the runtime to become ready.");
         }

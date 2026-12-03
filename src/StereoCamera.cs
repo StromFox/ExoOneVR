@@ -27,6 +27,8 @@ namespace ExoOneVR
         private readonly ConfigEntry<float> seatedHeight;
         private readonly ConfigEntry<float> uiDistance;
         private readonly ConfigEntry<float> uiWidth;
+        private readonly ConfigEntry<float> canvasVerticalOffset;
+        private readonly ConfigEntry<float> videoVerticalOffset;
         private readonly ConfigEntry<bool> floatUi;
         private readonly ConfigEntry<bool> verbose;
         private readonly List<CameraState> moved = new List<CameraState>(6);
@@ -47,7 +49,7 @@ namespace ExoOneVR
         public Camera View { get { return previousView; } }
         public Camera UiCamera { get; private set; }
         public int UiLayerMask { get { return floatUi.Value ? 1 << ui.Layer : 0; } }
-        public Camera ReplacedTitleCamera { get { return video.ShowingTitleArt && View != UiCamera ? View : null; } }
+        public Camera ReplacedTitleCamera { get { return video.ShowingTitleBackdrop && View != UiCamera ? View : null; } }
         public float WorldUnitsPerMeter { get; private set; }
 
         public void LogVideoPanels(StringBuilder report) { video.LogPanels(report); }
@@ -87,6 +89,10 @@ namespace ExoOneVR
             floatUi = config.Bind("UI", "FloatingCanvases", true, "Place the game's screen-space menus, HUD and prompts in stereo.");
             uiDistance = BindFloat(config, "UI", "DistanceMeters", 2.8f, 1.5f, 6f, "Distance to the floating UI.");
             uiWidth = BindFloat(config, "UI", "WidthMeters", 2.4f, 1f, 4f, "Width of the floating UI.");
+            canvasVerticalOffset = BindFloat(config, "UI", "CanvasVerticalOffsetDegrees", 0f, -25f, 25f,
+                "Raise the menus, HUD and title backdrop with a positive angle, or lower them with a negative angle.");
+            videoVerticalOffset = BindFloat(config, "UI", "VideoVerticalOffsetDegrees", 0f, -25f, 25f,
+                "Raise the prerecorded cinematic screen with a positive angle, or lower it with a negative angle.");
         }
 
         private static ConfigEntry<float> BindFloat(ConfigFile config, string section, string name,
@@ -105,6 +111,7 @@ namespace ExoOneVR
             harmony.Patch(AccessTools.Method(typeof(Cameras), "SetFieldOfViewLevel"), transpiler: transpiler);
             harmony.Patch(AccessTools.Method(typeof(simul.TrueSkyCamera), "GetRenderStyle"),
                 postfix: new HarmonyMethod(AccessTools.Method(typeof(StereoCamera), "ChooseTrueSkyEye")));
+            CetoStereo.InstallPatches(harmony);
         }
 
         private static bool AllowCameraNoise()
@@ -191,7 +198,7 @@ namespace ExoOneVR
             if (previousView != view || recenter)
             {
                 heading = Yaw(gameRotation, Quaternion.identity);
-                video.Reanchor();
+                video.ReanchorTitle();
             }
             if (previousView != view && verbose.Value)
                 log.LogInfo("Tracking camera: " + view.name);
@@ -233,8 +240,10 @@ namespace ExoOneVR
 
             if (floatUi.Value && Usable(uiCamera))
             {
-                ui.Update(uiCamera, origin, baseRotation, uiDistance.Value * scale, uiWidth.Value * scale, verbose.Value);
-                video.Update(uiCamera, origin, baseRotation, (uiDistance.Value + 0.08f) * scale, uiWidth.Value * scale * 1.15f);
+                var canvasRotation = baseRotation * Quaternion.Euler(-canvasVerticalOffset.Value, 0f, 0f);
+                var videoRotation = baseRotation * Quaternion.Euler(-videoVerticalOffset.Value, 0f, 0f);
+                ui.Update(uiCamera, origin, canvasRotation, uiDistance.Value * scale, uiWidth.Value * scale, verbose.Value);
+                video.Update(uiCamera, origin, baseRotation, canvasRotation, videoRotation, uiDistance.Value, uiWidth.Value, scale);
                 ui.SetHiddenForIntro(video.HidesStockCanvases);
             }
             else
@@ -255,6 +264,9 @@ namespace ExoOneVR
                     camera.orthographic = false;
                     camera.rect = new Rect(0f, 0f, 1f, 1f);
                     camera.cullingMask |= UiLayerMask;
+                    // A stock flashback camera can clear the frame after the regular UI camera.
+                    if (video.CinematicCameraDepth >= camera.depth)
+                        camera.depth = video.CinematicCameraDepth + 1f;
                     if (camera != view && (camera.clearFlags == CameraClearFlags.SolidColor || camera.clearFlags == CameraClearFlags.Skybox))
                         camera.clearFlags = CameraClearFlags.Depth;
                 }
@@ -341,6 +353,7 @@ namespace ExoOneVR
             private readonly bool orthographic;
             private readonly StereoTargetEyeMask eye;
             private readonly CameraClearFlags clearFlags;
+            private readonly float depth;
 
             public CameraState(Camera camera, bool useOwnPose)
             {
@@ -355,6 +368,7 @@ namespace ExoOneVR
                 orthographic = camera.orthographic;
                 eye = camera.stereoTargetEye;
                 clearFlags = camera.clearFlags;
+                depth = camera.depth;
             }
 
             public void Restore()
@@ -366,6 +380,7 @@ namespace ExoOneVR
                 Camera.orthographic = orthographic;
                 Camera.stereoTargetEye = eye;
                 Camera.clearFlags = clearFlags;
+                Camera.depth = depth;
                 XRDevice.DisableAutoXRCameraTracking(Camera, false);
             }
         }

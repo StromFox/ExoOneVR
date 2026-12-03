@@ -212,10 +212,12 @@ namespace ExoOneVR
                 if (useFxaa)
                     postProcess.antialiasingMode = PostProcessLayer.Antialiasing.FastApproximateAntialiasing;
                 camera.projectionMatrix = projection;
+                CetoStereo.BeginEye(camera);
                 camera.Render();
             }
             finally
             {
+                CetoStereo.EndEye();
                 camera.transform.localPosition = position;
                 camera.transform.localRotation = rotation;
                 camera.targetTexture = target;

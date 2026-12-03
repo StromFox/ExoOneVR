@@ -13,7 +13,7 @@ $references += @('mscorlib', 'System', 'System.Core', 'netstandard', 'UnityEngin
     'UnityEngine.XRModule', 'UnityEngine.VRModule', 'UnityEngine.SubsystemsModule', 'UnityEngine.UIModule',
     'UnityEngine.InputLegacyModule', 'UnityEngine.ImageConversionModule', 'UnityEngine.VideoModule', 'UnityEngine.ParticleSystemModule',
     'UnityEngine.PhysicsModule', 'UnityEngine.TextRenderingModule',
-    'UnityEngine.UI', 'Unity.Postprocessing.Runtime', 'Assembly-CSharp', 'Cinemachine') |
+    'UnityEngine.UI', 'Unity.Postprocessing.Runtime', 'Assembly-CSharp', 'Cinemachine', 'Rewired_Core') |
     ForEach-Object { Join-Path $managed "$_.dll" }
 foreach ($file in @($compiler) + $references) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing build dependency $file" }
@@ -22,8 +22,8 @@ foreach ($file in @($compiler) + $references) {
 $out = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot 'dist') -Force
 $dll = Join-Path $out.FullName 'ExoOneVR.dll'
 $flags = @('/noconfig', '/nologo', '/nostdlib+', '/target:library', '/optimize+', '/warnaserror+', "/out:$dll")
-$flags += "/resource:$(Join-Path $PSScriptRoot 'assets\MenuBackdrop.png'),ExoOneVR.MenuBackdrop.png"
 $flags += "/resource:$(Join-Path $PSScriptRoot 'assets\IntroBackdrop.png'),ExoOneVR.IntroBackdrop.png"
+$flags += "/resource:$(Join-Path $PSScriptRoot 'assets\MenuPlanet.mp4'),ExoOneVR.MenuPlanet.mp4"
 $flags += $references | ForEach-Object { "/reference:$_" }
 $flags += Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' | ForEach-Object FullName
 & $compiler @flags

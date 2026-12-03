@@ -4,6 +4,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.Scripting;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR;
@@ -20,7 +21,9 @@ namespace ExoOneVR
         private ConfigEntry<bool> overrideResolution;
         private ConfigEntry<bool> autoReconnect;
         private ConfigEntry<bool> renderEyesIndependently;
+        private ConfigEntry<bool> motionControllers;
         private OpenXrSession xr;
+        private MotionGamepad motionGamepad;
         private StereoCamera stereo;
         private StereoCapture capture;
         private EyeRenderCamera eyeRenderer;
@@ -41,6 +44,7 @@ namespace ExoOneVR
         private int frameIndex;
         private OpenXrSession.SessionEvent lastStatus;
         private bool cameraFailed;
+        private bool enabledCreditsGarbageCollection;
 
         private void Awake()
         {
@@ -53,11 +57,15 @@ namespace ExoOneVR
             autoReconnect = Config.Bind("OpenXR", "AutoReconnect", true, "Restore VR when the headset reconnects without restarting Exo One.");
             renderEyesIndependently = Config.Bind("OpenXR", "RenderEyesIndependently", true,
                 "Render the stock camera stack into separate eye targets before OpenXR submission.");
+            motionControllers = Config.Bind("Controls", "MotionControllers", true,
+                "Use supported OpenXR motion controllers as a gamepad when a regular gamepad is disconnected.");
             diagnostics = Config.Bind("Diagnostics", "Verbose", false, "Log cameras, canvases and XR frame statistics.");
             var particleCompatibility = Config.Bind("OpenXR", "Sagan4AmdParticleWorkaround", true,
                 "On the affected AMD D3D11 driver, suppress legacy particle effects in Sagan4 to prevent unbounded native memory growth.");
             var transitionTrailCompatibility = Config.Bind("OpenXR", "AmdTransitionParticleWorkaround", true,
                 "On the affected AMD D3D11 driver, suppress legacy particles in the Sagan4 wormhole and IceWorld while preserving the whiteout clock.");
+            var levelParticleCompatibility = Config.Bind("OpenXR", "AmdLevelParticleWorkaround", true,
+                "On the affected AMD D3D11 driver, hide legacy particle draws in affected levels while preserving particle simulation.");
             if (!enabled.Value || Array.IndexOf(Environment.GetCommandLineArgs(), "-exo-vr-off") >= 0)
             {
                 Logger.LogInfo("OpenXR is disabled. Using the stock camera and UI.");
@@ -70,18 +78,27 @@ namespace ExoOneVR
             }
             Logger.LogInfo("Graphics: " + SystemInfo.graphicsDeviceName + " / " + SystemInfo.graphicsDeviceType +
                 " / " + (GraphicsSettings.currentRenderPipeline == null ? "built-in pipeline" : GraphicsSettings.currentRenderPipeline.name));
-            if ((particleCompatibility.Value || transitionTrailCompatibility.Value) && ParticleCompatibility.IsAffectedDriver())
+            if ((particleCompatibility.Value || transitionTrailCompatibility.Value || levelParticleCompatibility.Value) &&
+                ParticleCompatibility.IsAffectedDriver())
             {
                 var workaround = gameObject.AddComponent<ParticleCompatibility>();
                 workaround.ForSagan = particleCompatibility.Value;
                 workaround.ForTransitions = transitionTrailCompatibility.Value;
+                workaround.ForLevels = levelParticleCompatibility.Value;
                 if (particleCompatibility.Value)
                     Logger.LogInfo("Sagan4 particle compatibility enabled for AMD D3D11 driver " + ParticleCompatibility.AffectedDriverVersion + ".");
                 if (transitionTrailCompatibility.Value)
                     Logger.LogInfo("Wormhole and IceWorld particle compatibility enabled for AMD D3D11 driver " + ParticleCompatibility.AffectedDriverVersion + ".");
+                if (levelParticleCompatibility.Value)
+                    Logger.LogInfo("Level particle rendering compatibility enabled for AMD D3D11 driver " + ParticleCompatibility.AffectedDriverVersion + ".");
             }
             stereo = new StereoCamera(Config, Logger, diagnostics);
             capture = new StereoCapture(Logger);
+            if (motionControllers.Value)
+            {
+                try { motionGamepad = new MotionGamepad(Logger); }
+                catch (Exception error) { Logger.LogWarning("Motion controller input is unavailable. " + error.Message); }
+            }
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
@@ -122,7 +139,7 @@ namespace ExoOneVR
             xr = new OpenXrSession(Logger);
             try
             {
-                xr.Start();
+                xr.Start(motionControllers.Value);
                 readyDeadline = Time.realtimeSinceStartup + 20f;
             }
             catch (Exception error)
@@ -181,6 +198,9 @@ namespace ExoOneVR
                 Logger.LogInfo("OpenXR display stopped. Waiting for the headset to reconnect.");
             }
             wasRunning = running;
+            UpdateCreditsGarbageCollection(running);
+            if (motionGamepad != null)
+                motionGamepad.Update(running && xr.ControllersReady && xr.Status == OpenXrSession.SessionEvent.Focused);
             stereo.UpdateInput(running);
             if (running)
                 capture.Poll();
@@ -319,9 +339,41 @@ namespace ExoOneVR
             appliedResolution = false;
         }
 
+        private void UpdateCreditsGarbageCollection(bool vrRunning)
+        {
+            var game = GameManager.instance;
+            bool creditsFlight = vrRunning && GameOver.instance && game &&
+                game.currentSceneName == "Jupiter" && game.levelState == GameManager.LevelState.Gameplay;
+            if (!creditsFlight)
+            {
+                RestoreCreditsGarbageCollection();
+                return;
+            }
+            if (GarbageCollector.isIncremental && GarbageCollector.GCMode == GarbageCollector.Mode.Disabled)
+            {
+                GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+                enabledCreditsGarbageCollection = true;
+                Logger.LogInfo("Enabled incremental garbage collection for the Jupiter credits flight.");
+            }
+        }
+
+        private void RestoreCreditsGarbageCollection()
+        {
+            if (!enabledCreditsGarbageCollection) return;
+            if (GarbageCollector.GCMode == GarbageCollector.Mode.Enabled)
+                GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
+            enabledCreditsGarbageCollection = false;
+        }
+
         private void RemoveServices()
         {
             servicesReady = false;
+            RestoreCreditsGarbageCollection();
+            if (motionGamepad != null)
+            {
+                motionGamepad.Dispose();
+                motionGamepad = null;
+            }
             Application.onBeforeRender -= ApplyStereo;
             Camera.onPreRender -= SampleStereo;
             if (eyeRenderer)

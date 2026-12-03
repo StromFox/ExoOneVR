@@ -16,9 +16,10 @@ namespace ExoOneVR
         private readonly ManualLogSource log;
         private readonly int layer;
         private readonly ConfigEntry<bool> showIntro;
+        private const float LegacyIntroDistanceMeters = 2.8f;
+        private const float LegacyIntroWidthMeters = 2.4f;
         private const float MenuFadeStart = 4.45f;
         private const float MenuFadeEnd = 5.35f;
-        private Texture2D menuBackdrop;
         private Texture2D introBackdrop;
         private bool attemptedBackdrop;
         private float titleStartedAt = -1f;
@@ -30,8 +31,9 @@ namespace ExoOneVR
         private string titlePhase;
         private float titleElapsed;
         private float nextScan;
-        public bool ShowingTitleArt { get; private set; }
+        public bool ShowingTitleBackdrop { get; private set; }
         public bool HidesStockCanvases { get; private set; }
+        public float CinematicCameraDepth { get; private set; }
 
         public StereoVideo(ManualLogSource log, int layer, ConfigEntry<bool> showIntro)
         {
@@ -40,7 +42,8 @@ namespace ExoOneVR
             this.showIntro = showIntro;
         }
 
-        public void Update(Camera uiCamera, Vector3 origin, Quaternion direction, float distance, float width)
+        public void Update(Camera uiCamera, Vector3 origin, Quaternion introRotation, Quaternion canvasRotation,
+            Quaternion videoRotation, float distanceMeters, float widthMeters, float worldScale)
         {
             if (Time.unscaledTime >= nextScan)
             {
@@ -66,17 +69,27 @@ namespace ExoOneVR
 
             bool keepMenuLocked = false;
             titlePhase = null;
-            ShowingTitleArt = false;
+            ShowingTitleBackdrop = false;
             HidesStockCanvases = false;
+            CinematicCameraDepth = float.NegativeInfinity;
             foreach (var screen in screens)
             {
-                var position = origin + direction * (Vector3.forward * distance);
+                if (!screen.Player || !screen.Player.isActiveAndEnabled)
+                    continue;
+                bool isTitle = screen.IsTitle;
                 var presentation = new TitlePresentation { Brightness = 1f };
-                if (screen.IsTitle)
+                if (isTitle)
                     presentation = GetTitlePresentation();
-                screen.Place(uiCamera, position, direction, width, presentation);
-                ShowingTitleArt |= presentation.Picture && screen.Visible;
-                screen.ShowCredit(presentation.CreditOpacity, width);
+                var direction = presentation.IntroPlacement ? introRotation : isTitle ? canvasRotation : videoRotation;
+                float distance = ((presentation.IntroPlacement ? LegacyIntroDistanceMeters : distanceMeters) + .08f) * worldScale;
+                float width = (presentation.IntroPlacement ? LegacyIntroWidthMeters : widthMeters) * worldScale * 1.15f;
+                var position = origin + direction * (Vector3.forward * distance);
+                screen.Place(uiCamera, position, direction, distance, width, isTitle, presentation);
+                ShowingTitleBackdrop |= isTitle && screen.Visible;
+                var source = screen.Player.targetCamera;
+                if (screen.Visible && !isTitle && screen.Player.targetCameraAlpha > 0f && source && source.isActiveAndEnabled && source != uiCamera)
+                    CinematicCameraDepth = Mathf.Max(CinematicCameraDepth, source.depth);
+                screen.ShowCredit(screen.Visible ? presentation.CreditOpacity : 0f, width);
                 if (presentation.LockMenu)
                 {
                     keepMenuLocked = true;
@@ -92,12 +105,15 @@ namespace ExoOneVR
             if (!attemptedBackdrop)
             {
                 attemptedBackdrop = true;
-                menuBackdrop = LoadBackdrop("MenuBackdrop");
                 if (showIntro.Value) introBackdrop = LoadBackdrop("IntroBackdrop");
             }
-            var display = new TitlePresentation { Picture = menuBackdrop, Brightness = 1f };
+            var display = new TitlePresentation { Brightness = 1f };
             var menu = UIManager.instance ? UIManager.instance.startMenuCanvasGroup : null;
-            if (!showIntro.Value || !introBackdrop || !menu || !menu.gameObject.activeInHierarchy)
+            if (!showIntro.Value || !introBackdrop)
+                return display;
+            display.IntroPlacement = titleStartedAt < 0f;
+            if (display.IntroPlacement) display.Brightness = 0f;
+            if (!menu || !menu.gameObject.activeInHierarchy)
                 return display;
             float now = Time.unscaledTime;
             if (titleStartedAt < 0f)
@@ -107,6 +123,7 @@ namespace ExoOneVR
                 log.LogInfo("Showing StromFox Presents Exo One VR before the stock menu.");
             }
             float elapsed = now - titleStartedAt;
+            display.IntroPlacement = elapsed < MenuFadeStart;
             if (elapsed >= MenuFadeEnd) return display;
 
             display.LockMenu = true;
@@ -166,6 +183,12 @@ namespace ExoOneVR
             hiddenMenu = null;
         }
 
+        public void ReanchorTitle()
+        {
+            foreach (var screen in screens)
+                screen.ReanchorTitle();
+        }
+
         private Texture2D LoadBackdrop(string name)
         {
             using (var stream = typeof(StereoVideo).Assembly.GetManifestResourceStream("ExoOneVR." + name + ".png"))
@@ -192,18 +215,12 @@ namespace ExoOneVR
             RestoreFrame();
             UnlockMenu();
             titlePhase = null;
-            ShowingTitleArt = false;
+            ShowingTitleBackdrop = false;
             HidesStockCanvases = false;
             foreach (var screen in screens)
                 screen.Restore();
             screens.Clear();
             nextScan = 0f;
-        }
-
-        public void Reanchor()
-        {
-            foreach (var screen in screens)
-                screen.Reanchor();
         }
 
         public void LogPanels(StringBuilder report)
@@ -222,6 +239,7 @@ namespace ExoOneVR
             public float CreditOpacity;
             public float MenuOpacity;
             public float IntroMotion;
+            public bool IntroPlacement;
             public bool LockMenu;
         }
 
@@ -235,7 +253,11 @@ namespace ExoOneVR
             private readonly RawImage image;
             private readonly int layer;
             private CanvasGroup credit;
-            private bool anchored;
+            private TitleVideoUpscaler titleUpscaler;
+            private TitleMenuVideo menuVideo;
+            private bool titleAnchored;
+            private bool anchoredForIntro;
+            private float anchoredDistance;
             public bool IsTitle { get { return Player && Player.clip && Player.clip.name == "TitleSphere"; } }
             public bool Visible { get { return image && image.enabled; } }
 
@@ -261,43 +283,91 @@ namespace ExoOneVR
                 player.renderMode = VideoRenderMode.APIOnly;
             }
 
-            public void Place(Camera uiCamera, Vector3 position, Quaternion rotation, float width, TitlePresentation display)
+            public void Place(Camera uiCamera, Vector3 position, Quaternion rotation, float distance, float width,
+                bool isTitle, TitlePresentation display)
             {
                 if (!Player || !canvas)
                     return;
+                if (isTitle)
+                {
+                    if (menuVideo == null) menuVideo = new TitleMenuVideo(canvas.gameObject, log);
+                }
+                else ReleaseMenuVideo();
                 var texture = Player.texture;
                 image.enabled = texture && (Player.isPlaying || Player.isPaused) && Player.frame >= 0;
                 if (!image.enabled)
                 {
-                    anchored = false;
+                    titleAnchored = false;
                     return;
                 }
                 float light = display.Brightness;
-                image.color = new Color(light, light, light, display.Picture ? 1f : Player.targetCameraAlpha);
+                image.color = new Color(light, light, light, isTitle ? 1f : Player.targetCameraAlpha);
                 canvas.worldCamera = uiCamera;
-                image.texture = display.Picture ? display.Picture : texture;
-                float inset = display.IntroMotion * .025f;
-                image.uvRect = new Rect(inset * .72f, inset, 1f - 2f * inset, 1f - 2f * inset);
-                uint pixelWidth = Player.pixelAspectRatioNumerator;
-                uint pixelHeight = Player.pixelAspectRatioDenominator;
-                float pixelAspect = pixelWidth > 0 && pixelHeight > 0 ? (float)pixelWidth / pixelHeight : 1f;
-                uint frameWidth = Player.width;
-                uint frameHeight = Player.height;
-                float aspect = (frameWidth > 0 && frameHeight > 0 ? (float)frameWidth / frameHeight :
-                    (float)texture.width / texture.height) * pixelAspect;
-                if (display.Picture)
+                var picture = display.Picture ? display.Picture : texture;
+                bool showingMenu = isTitle && !display.IntroPlacement && !display.Picture;
+                var menuPicture = showingMenu && menuVideo != null ? menuVideo.Texture : null;
+                if (menuPicture)
                 {
-                    aspect = (float)display.Picture.width / display.Picture.height;
-                    width *= 1.65f;
+                    picture = menuPicture;
+                    ReleaseTitleUpscaler();
                 }
+                else if (showingMenu)
+                {
+                    if (titleUpscaler == null) titleUpscaler = new TitleVideoUpscaler();
+                    picture = titleUpscaler.Render(texture, Player.frame);
+                }
+                image.texture = picture;
+                float inset = display.IntroMotion * .025f;
+                // Center crop the 16:9 movie to the original 4:3 menu panel.
+                image.uvRect = menuPicture ? new Rect(.125f, 0f, .75f, 1f) :
+                    new Rect(inset * .72f, inset, 1f - 2f * inset, 1f - 2f * inset);
+                float aspect;
+                if (menuPicture)
+                    aspect = 4f / 3f;
+                else if (display.Picture)
+                    aspect = (float)display.Picture.width / display.Picture.height;
+                else
+                {
+                    uint pixelWidth = Player.pixelAspectRatioNumerator;
+                    uint pixelHeight = Player.pixelAspectRatioDenominator;
+                    float pixelAspect = pixelWidth > 0 && pixelHeight > 0 ? (float)pixelWidth / pixelHeight : 1f;
+                    uint frameWidth = Player.width;
+                    uint frameHeight = Player.height;
+                    aspect = (frameWidth > 0 && frameHeight > 0 ? (float)frameWidth / frameHeight :
+                        (float)texture.width / texture.height) * pixelAspect;
+                }
+                if (isTitle) width *= 1.65f;
                 var size = new Vector2(width, width / aspect);
                 if (rect.sizeDelta != size)
                     rect.sizeDelta = size;
-                if (!anchored)
+                // The title holds its world-space pose until the fade moves it to the menu distance.
+                // Other cinematics continue to follow the stock camera independently of the headset.
+                if (!isTitle || !titleAnchored || anchoredForIntro != display.IntroPlacement || anchoredDistance != distance)
                 {
                     rect.SetPositionAndRotation(position, rotation);
-                    anchored = true;
+                    titleAnchored = isTitle;
+                    anchoredForIntro = display.IntroPlacement;
+                    anchoredDistance = distance;
                 }
+            }
+
+            public void ReanchorTitle() { titleAnchored = false; }
+
+            private void ReleaseMenuVideo()
+            {
+                if (menuVideo != null)
+                {
+                    menuVideo.Dispose();
+                    menuVideo = null;
+                }
+                ReleaseTitleUpscaler();
+            }
+
+            private void ReleaseTitleUpscaler()
+            {
+                if (titleUpscaler == null) return;
+                titleUpscaler.Dispose();
+                titleUpscaler = null;
             }
 
             public void ShowCredit(float alpha, float width)
@@ -354,8 +424,6 @@ namespace ExoOneVR
                 text.rectTransform.anchoredPosition = new Vector2(0f, height);
             }
 
-            public void Reanchor() { anchored = false; }
-
             public void LogPanel(StringBuilder report)
             {
                 if (Player && image && image.enabled && image.texture)
@@ -368,6 +436,7 @@ namespace ExoOneVR
 
             public void Restore()
             {
+                ReleaseMenuVideo();
                 if (Player)
                 {
                     Player.errorReceived -= LogError;

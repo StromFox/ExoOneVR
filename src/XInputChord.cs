@@ -13,8 +13,17 @@ namespace ExoOneVR
 
     internal sealed class XInputChord
     {
-        private readonly bool[] held = new bool[4];
-        private readonly float[] previousPress = { -1f, -1f, -1f, -1f };
+        private const uint NativePads = 4;
+        private readonly bool[] held = new bool[5];
+        private readonly float[] previousPress = { -1f, -1f, -1f, -1f, -1f };
+
+        public static bool HasConnectedPad()
+        {
+            State ignored;
+            for (uint pad = 0; pad < NativePads; pad++)
+                if (GetState(pad, out ignored) == 0) return true;
+            return false;
+        }
 
         public bool Pressed(GamepadButtons buttons)
         {
@@ -33,8 +42,8 @@ namespace ExoOneVR
             bool pressed = false;
             for (uint pad = 0; pad < held.Length; pad++)
             {
-                State state;
-                bool connected = GetState(pad, out state) == 0;
+                State state = new State { Buttons = MotionGamepad.Chord };
+                bool connected = pad == NativePads ? MotionGamepad.MotionActive : GetState(pad, out state) == 0;
                 var down = connected && (state.Buttons & buttons) == buttons;
                 if (!connected || (state.Buttons & ignoredWhileHeld) != 0)
                     previousPress[pad] = -1f;
