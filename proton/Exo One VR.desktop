@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Exo One VR
+Comment=Install and launch Exo One VR through Steam Proton
+Exec=python3 -c "import os,runpy,sys;from pathlib import Path;from urllib.parse import urlparse,unquote;p=sys.argv[1];os.chdir(Path(unquote(urlparse(p).path) if p.startswith('file:') else p).parent);runpy.run_path('launcher.py',run_name='__main__')" %k
+Icon=applications-games
+Terminal=false
+Categories=Game;

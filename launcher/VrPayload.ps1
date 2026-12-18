@@ -71,16 +71,32 @@ function Read-VrRecord([string]$Path) {
     $state
 }
 
-function Assert-GameBuild([string]$Source) {
-    $fingerprints = [ordered]@{
+function Get-GameBuildHashes {
+    [ordered]@{
         'EXO ONE.exe' = '20A0C00C84073F648D685E31B2759D798F2714588B6CB6974931B7934C03DA29'
         'UnityPlayer.dll' = 'C140DECA2BC7C80A283C835EFE6E3D989CF5B6B5735F695BFC0B0BF614E1544B'
         'EXO ONE_Data\Managed\Assembly-CSharp.dll' = '51E798D051628F2478FE6675A3E9ACC5124448E97EC0F282AD351B92FE899700'
     }
-    foreach ($entry in $fingerprints.GetEnumerator()) {
+}
+
+function Assert-GameBuild([string]$Source) {
+    foreach ($entry in (Get-GameBuildHashes).GetEnumerator()) {
         $path = Get-SafePath $source $entry.Key
         if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path).Hash -ne $entry.Value) {
             throw "The game does not match the tested Steam build 16676923 ($($entry.Key))."
+        }
+    }
+}
+
+function Get-VrDependencySpecs {
+    [ordered]@{
+        'BepInEx_win_x64_5.4.23.2.zip' = @{
+            Url = 'https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/BepInEx_win_x64_5.4.23.2.zip'
+            Hash = 'F752CE4E838F4C305B9DA1404B6745F2CFF23B8BFD494F79F0C84D0A01F59B46'
+        }
+        'com.unity.xr.openxr-1.2.8.tgz' = @{
+            Url = 'https://packages.unity.com/com.unity.xr.openxr/-/com.unity.xr.openxr-1.2.8.tgz'
+            Hash = 'AAE987F49AB4AA356A7B9D1C6A9AE24ADBF927DC4E4EC8DB190B11EAB739FA3E'
         }
     }
 }
@@ -105,13 +121,12 @@ function Get-VerifiedArchive($name, $url, $sha256) {
 function Expand-VrDependencies([string]$WorkDirectory) {
     [void](New-Item -ItemType Directory -Path $DependencyCache -Force)
     Write-InstallProgress 12 'Checking the BepInEx dependency'
-    $bepArchive = Get-VerifiedArchive 'BepInEx_win_x64_5.4.23.2.zip' `
-        'https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/BepInEx_win_x64_5.4.23.2.zip' `
-        'F752CE4E838F4C305B9DA1404B6745F2CFF23B8BFD494F79F0C84D0A01F59B46'
+    $specs = Get-VrDependencySpecs
+    $bepName = 'BepInEx_win_x64_5.4.23.2.zip'
+    $bepArchive = Get-VerifiedArchive $bepName $specs[$bepName].Url $specs[$bepName].Hash
     Write-InstallProgress 18 'Checking the OpenXR dependency'
-    $xrArchive = Get-VerifiedArchive 'com.unity.xr.openxr-1.2.8.tgz' `
-        'https://packages.unity.com/com.unity.xr.openxr/-/com.unity.xr.openxr-1.2.8.tgz' `
-        'AAE987F49AB4AA356A7B9D1C6A9AE24ADBF927DC4E4EC8DB190B11EAB739FA3E'
+    $xrName = 'com.unity.xr.openxr-1.2.8.tgz'
+    $xrArchive = Get-VerifiedArchive $xrName $specs[$xrName].Url $specs[$xrName].Hash
     Write-InstallProgress 24 'Preparing the VR dependencies'
     $bep = Join-Path $WorkDirectory 'bepinex'
     $xr = Join-Path $WorkDirectory 'openxr'

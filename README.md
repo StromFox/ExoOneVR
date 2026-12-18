@@ -4,9 +4,8 @@
 
 A seated, gamepad-first OpenXR mod for the Steam edition of **Exo One**. Fly the original craft in native stereo with independent head tracking, a third-person chase camera, and the game's original controls and soundtrack.
 
-<a href="https://ko-fi.com/stromfox"><img src="assets/KoFiSupport.png" width="196" alt="Support me on Ko-fi"></a>
 
-## Install and play
+## Install and play on Windows
 
 You need **a legitimate Steam copy of Exo One**, Windows 10 or 11 x64, an OpenXR runtime and headset, and a gamepad or supported OpenXR motion controllers. This release supports Steam build **`16676923`**. Setup checks Steam's build ID and validates the game executable, Unity player, and gameplay assembly before adding VR files. Setup stops on other builds or modified copies of those files.
 
@@ -25,6 +24,10 @@ The launcher loops the game's intro track quietly once it's ready. Use the speak
 The installer is unsigned. The release includes SHA-256 checksums for the launcher and source archive. Setup verifies the SHA-256 of both runtime downloads, including cached archives, before extracting them. [Dependency versions and sources](docs/Dependencies.md)
 
 Launchers from **1.0.1** onward check for updates on startup. The update dialog shows the installed version, the new version, and the release notes. Choose **Install update** to install and reopen the launcher, or **Later** to keep using it. **Update now** appears beside **Setup log** after deferring an update. With 1.0.0, download and run the newer launcher once over the existing installation to enable future checks.
+
+## Install and play on Linux
+
+Use the Proton ZIP for the Windows Steam edition on Linux. Extract it and open the **Exo One VR** desktop file to install and launch through Steam. The graphical launcher uses Python 3.9 or newer with Tk. Start SteamVR as your OpenXR runtime before launching Exo One. Linux headset validation is pending. [Proton installation and troubleshooting](docs/Proton.md)
 
 ## Controls and presentation
 
@@ -73,7 +76,8 @@ Build on Windows against the matching local Steam installation. Extract BepInEx 
 
 ```powershell
 .\Build.ps1
-.\Build-Launcher.ps1 -Version 1.0.1
+.\Build-Launcher.ps1 -Version 1.0.2
+.\Build-Proton.ps1 -Version 1.0.2
 ```
 
 `dist\ExoOneVR.dll` is the BepInEx plugin. `dist\Exo-One-VR-Launcher-<version>.exe` is the launcher and installer. `Stage-TestCopy.ps1` can stage the plugin into a disposable local copy for development. The scripts under `tools` regenerate the project's artwork and icon.
@@ -87,9 +91,11 @@ Rebuild the plugin, then push the matching tag for the reviewed source commit. W
 ```powershell
 $releaseVersion = '1.0.2'
 .\Build-Launcher.ps1 -Version $releaseVersion
+.\Build-Proton.ps1 -Version $releaseVersion
 .\Build-SourceArchive.ps1 -Version $releaseVersion
 $releaseFiles = @(
     ".\dist\Exo-One-VR-Launcher-$releaseVersion.exe"
+    ".\dist\Exo-One-VR-Proton-$releaseVersion.zip"
     ".\dist\StromFox-Exo-One-VR-$releaseVersion-source.zip"
 )
 $checksumFile = ".\dist\StromFox-Exo-One-VR-$releaseVersion-sha256.txt"
@@ -100,7 +106,7 @@ gh release create "v$releaseVersion" @releaseFiles $checksumFile --repo StromFox
     --verify-tag --draft --title "Exo One VR $releaseVersion" --notes-file .\release-notes.md
 ```
 
-Run `Build-SourceArchive.ps1` to package the public source tree for GitHub. Keep local game copies, dependencies, and personal diagnostics in `.work`. Attach the launcher EXE, source ZIP, and SHA-256 checksums to the GitHub release.
+Run `Build-SourceArchive.ps1` to package the public source tree for GitHub. Keep local game copies, dependencies, and personal diagnostics in `.work`. Attach the launcher EXE, Proton ZIP, source ZIP, and SHA-256 checksums to the GitHub release.
 
 See the [architecture and validation notes](docs/Architecture.md) for the rendering design, driver workaround, and tested transitions.
 
